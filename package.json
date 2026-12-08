@@ -1,0 +1,10 @@
+{
+  "name": "anonim-telegram-bot",
+  "version": "1.0.0",
+  "description": "Vercel-ready Telegram anonymous message bot with admin identity reveal",
+  "main": "api/webhook.js",
+  "scripts": {
+    "start": "node local.js",
+    "test": "node --test tests/bot.test.js"
+  }
+}
