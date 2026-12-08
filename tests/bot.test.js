@@ -219,3 +219,136 @@ test("recipient can reply anonymously via callback button", async () => {
   assert.ok(adminLog[0].params.text.includes("Vali"));
   assert.ok(adminLog[0].params.text.includes("Sardor"));
 });
+
+test("handles self-link, invalid token, blocked recipient, and long text safely", async () => {
+  const user = { id: 444555, first_name: "Olim <Dev>", username: "olim" };
+  const blockedId = 999888;
+  const api = createMockApi();
+  api.sendMessage = async (params) => {
+    if (params.chat_id === blockedId) {
+      const err = new Error("Forbidden: bot was blocked by the user");
+      err.code = 403;
+      err.description = "Forbidden: bot was blocked by the user";
+      throw err;
+    }
+    api.calls.push({ method: "sendMessage", params });
+    return { message_id: api.calls.length, chat: { id: params.chat_id }, text: params.text };
+  };
+
+  const bot = createBotHandler({ api });
+
+  // Invalid deep link
+  await bot.handleUpdate({
+    message: {
+      message_id: 1,
+      chat: { id: user.id, type: "private" },
+      from: user,
+      text: "/start invalid_token_123",
+    },
+  });
+  assert.ok(api.calls.at(-1).params.text.includes("noto'g'ri"));
+
+  // Self link
+  await bot.handleUpdate({
+    message: {
+      message_id: 2,
+      chat: { id: user.id, type: "private" },
+      from: user,
+      text: `/start ${encodeUserId(user.id)}`,
+    },
+  });
+  assert.ok(api.calls.some((c) => c.params.text.includes("o'zingizning havolangiz")));
+
+  // Blocked recipient
+  await bot.handleUpdate({
+    message: {
+      message_id: 3,
+      chat: { id: user.id, type: "private" },
+      from: user,
+      text: `/start ${encodeUserId(blockedId)}`,
+    },
+  });
+  await bot.handleUpdate({
+    message: {
+      message_id: 4,
+      chat: { id: user.id, type: "private" },
+      from: user,
+      text: "Salom blok",
+    },
+  });
+  assert.ok(api.calls.at(-1).params.text.includes("bloklagan"));
+
+  // Very long text (>4096 chars) is truncated safely below Telegram limit
+  const recipientId = 123789;
+  await bot.handleUpdate({
+    message: {
+      message_id: 5,
+      chat: { id: user.id, type: "private" },
+      from: user,
+      text: `/start ${encodeUserId(recipientId)}`,
+    },
+  });
+  await bot.handleUpdate({
+    message: {
+      message_id: 6,
+      chat: { id: user.id, type: "private" },
+      from: user,
+      text: "A".repeat(4050),
+    },
+  });
+  const longDelivered = api.calls.find(
+    (c) => c.method === "sendMessage" && c.params.chat_id === recipientId
+  );
+  assert.ok(longDelivered);
+  assert.ok(longDelivered.params.text.length <= 4096);
+});
+
+test("ignores non-content service updates and handles webhook HTTP methods", async () => {
+  const api = createMockApi();
+  const bot = createBotHandler({ api });
+
+  await bot.handleUpdate({
+    message: {
+      message_id: 1,
+      chat: { id: 123, type: "private" },
+      from: { id: 123, first_name: "Test" },
+      pinned_message: { message_id: 99 },
+    },
+  });
+  assert.equal(api.calls.length, 0);
+
+  const webhookHandler = require("../api/webhook");
+  const createRes = () => {
+    const res = {
+      statusCode: 0,
+      body: null,
+      headers: {},
+      setHeader(k, v) {
+        res.headers[k] = v;
+      },
+      status(code) {
+        res.statusCode = code;
+        return res;
+      },
+      json(data) {
+        res.body = data;
+        return res;
+      },
+      send(data) {
+        res.body = data;
+        return res;
+      },
+    };
+    return res;
+  };
+
+  const getRes = createRes();
+  await webhookHandler({ method: "GET" }, getRes);
+  assert.equal(getRes.statusCode, 200);
+  assert.equal(getRes.body.ok, true);
+
+  const putRes = createRes();
+  await webhookHandler({ method: "PUT" }, putRes);
+  assert.equal(putRes.statusCode, 405);
+});
+

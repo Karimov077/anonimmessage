@@ -4,7 +4,10 @@ module.exports = async function handler(req, res) {
   const api = createTelegramClient();
 
   try {
-    const host = req.headers["x-forwarded-host"] || req.headers.host;
+    const host =
+      process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+      req.headers["x-forwarded-host"] ||
+      req.headers.host;
     const proto = req.headers["x-forwarded-proto"] || "https";
     const webhookUrl = `${proto}://${host}/api/webhook`;
 
